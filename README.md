@@ -268,13 +268,31 @@ nmap -sV -p "$(portlight -json host.example | jq -r .port | paste -sd, -)" host.
 
 On a fast and clean network nmap is quicker: it ramps up faster and waits less for ports that do not answer. With lost packets both slow down, and here portlight was the quicker one. portlight's times are from three runs each, nmap's from one. These are three situations on one machine, not a benchmark: the round trip was 0.1 ms, and a real network behaves differently. With `-rate 50000 -c 4000` portlight needed 7.0 s for the same scan without loss.
 
+## Security
+
+portlight talks to machines it has no reason to trust, and what it prints is read by terminals, CI systems and AI agents.
+
+- **What a scanned host says is data.** One answer is at most 1,024 bytes, read within the timeout. Only its first line is shown, cut to 100 characters of printable ASCII. Text that a CI system would read as a command, wherever it stands in a log line, is broken up: `##[error]` (GitHub Actions), `##vso[...]` (Azure Pipelines) and `##teamcity[...]` become `#.[error]` and so on, and `::` at the start becomes `:.`. In the Markdown report that text sits in a code span, and in the JSON it is escaped.
+- **Nothing is sent but the probe.** That is a connection and, with `-banner`, a TLS hello and one `HEAD` request that names the host. The certificate is read, not trusted. portlight sends no credentials and no telemetry: it connects to the targets and asks your DNS resolver, nothing else.
+- **Your input is trusted, so keep it yours.** Targets, ports and paths come from the command line, and in the action from the workflow. Do not build them from pull request titles, issue text or other outside data: whoever writes the target list decides what the runner scans, and whoever writes `report` decides which file is overwritten. Host names are held to the characters of DNS names, and an error message repeats its input on one line with the same commands broken up.
+- **What a pass means.** Exit code 0 says that no unexpected port answered from where the scan ran. A target that is down, or a firewall on the way, gives the same answer. With `-all` the report shows which it was.
+- **Results can be sensitive.** The log, the job summary and the report say what is open. In a public repository the log and the summary are public.
+- **Agents.** A banner is text that an attacker may have written for the agent that reads it. `SKILL.md` tells the agent to treat it as data. No scanner can do that for the agent.
+- **No dependencies.** The files contain portlight's own code and the Go standard library, nothing else. Each release from v1.0.2 on carries an SBOM, see [Versions](#versions).
+
+**Found a security problem?** Report it in private: on the repository's Security tab, choose "Report a vulnerability". Only the maintainer sees the report. Issues and pull requests stay switched off.
+
 ## How it was tested
 
-- **Tests.** `go test -race ./...` runs 11 tests against services the tests start themselves: the three states, banners, TLS and HTTP, the allow list and the baseline, the command line, the pace, an address the machine cannot reach, and the order of the probes (every probe exactly once, for ten sizes and three keys). They pass on Go 1.21.13 and Go 1.27.5, in the official images pinned by digest, without network.
-- **Broken on purpose.** Eleven bugs were put into the scanner one at a time, among them: banner bytes not cleaned, a refused port reported as filtered, an unexpected port that does not fail the run, a lost packet that does not slow the pace, and the endless retry that v1.0.1 removed. Each one made a test fail.
+- **Tests.** `go test -race ./...` runs 12 tests against services the tests start themselves: the three states, banners, TLS and HTTP, the allow list and the baseline, the command line, the pace, an address the machine cannot reach, and the order of the probes (every probe exactly once, for ten sizes and three keys). They pass on Go 1.21.13 and Go 1.27.5, in the official images pinned by digest, without network.
+- **Broken on purpose.** Nineteen bugs were put into the scanner one at a time, among them: banner bytes not cleaned, a refused port reported as filtered, an unexpected port that does not fail the run, a lost packet that does not slow the pace, the endless retry that v1.0.1 removed, and each weakness that v1.0.2 closed. Each one made a test fail.
 - **Against nmap.** In the lab described above, portlight and nmap 7.95 gave every one of the 65,535 ports the same state.
 - **With lost packets.** With 1% of the answers lost, three full scans had every port right. With 5% lost, three full scans found all 11 open ports each time; two of them had every port right, and the third reported 2 of 64,524 closed ports as filtered.
 - **A hostile host.** A test service answers with terminal escape codes, Markdown, HTML, a 300-character line and a second line that tries to give a command to the CI runner. One test checks that none of it reaches the table, the Markdown report or the CI log.
+- **Security review.** The code was read with one question per kind of attacker: what can a scanned host, the author of a target list, a baseline file or an input of the action make portlight do? Seven weaknesses came out of it, the most serious being that a scanned host could put a CI command into the log. v1.0.2 closes them, each with a test; its release notes list them.
+- **Hostile servers.** Against 300 local ports that stay silent, send one byte every 100 ms, send HTTP headers without end or answer with random bytes without end, a scan with `-banner` took 3.8 seconds and 18 MB of memory.
+- **Fuzzing.** Three fuzz targets feed random bytes to the code that cleans a banner, to the code that reads the answer to `HEAD`, and to the parser of port lists. Each ran for 75 seconds, millions of inputs, without a failure. Their seeds run with every `go test`.
+- **Scanners.** `govulncheck` 1.11.0 finds no known vulnerability, in the source and in the six files of a release. `staticcheck` 0.8.2 and `gitleaks` over the whole history report nothing. `gosec` 2.31.0 gives 14 notes, all of them intended: the certificate is not verified because it is only read, the scan order needs no cryptographic randomness, ports are range-checked before they are converted, the paths are the ones you typed, and errors from closing a probe connection do not matter. `zizmor` gives three low notes, all for `uses: ./` in the CI workflow, which runs the action of the commit that was just checked out.
 - **The skill.** Every command in `SKILL.md` was run against the lab, and what the file says about output and exit codes was checked there. It was not tried with an agent.
 - **The same bytes.** The six release files were built twice, on macOS and in the pinned Linux image of Go 1.27.5. All six pairs are identical.
 - **The action.** This repository's CI runs it three times on every push: with the open port allowed, with the port not allowed (the step must fail), and against a baseline. The workflow and the action file score 100 of 100 in [actions-security-audit](https://github.com/sbabicz-labs/actions-security-audit).
@@ -287,6 +305,9 @@ On a fast and clean network nmap is quicker: it ramps up faster and waits less f
 - There is no host discovery: every address of a range gets every probe. A range that is mostly empty takes about addresses × ports × timeout ÷ `-c` seconds, for example 42 s for a /24 with one live host and the common ports.
 - Lost packets are noticed through the operating system's second connection request, which Linux and macOS send after one second. With a timeout below that, or on a system that waits longer, set `-retries 1`.
 - An address that this machine cannot reach at all, such as an IPv6 address from a machine without IPv6, is reported as filtered.
+- One slow or lossy host slows the whole scan: all targets share one pace.
+- With `-all` every result stays in memory until the end, about 0.7 KB each. A /16 with the common ports is 8 million results.
+- Devices in industrial networks can misbehave when they are scanned. Scan them only with their owner's consent, and without `-banner` first.
 - Behind a small router, thousands of unanswered connection requests can fill its connection table. Lower `-c` there.
 - `-banner` sends a TLS hello and a `HEAD` request to ports that stay silent. Some services log that as an error.
 - The service name is the usual one for the port number. Only `-banner` looks at what is really there.

@@ -157,13 +157,29 @@ func TestTargets(t *testing.T) {
 			t.Errorf("%v: got %v, want a refusal", tooMany, err)
 		}
 	}
-	for _, bad := range []string{"a b", "host:22", "http://x", "x\n::error::y", "-x", "é.example", strings.Repeat("a", 254)} {
+	for _, bad := range []string{"a b", "host:22", "http://x", "x\n::error::y", "-x", "é.example", strings.Repeat("a", 254),
+		"::1%<img src=x>", "fe80::1%\x1b[2J", "::1%##[error]x"} { // the zone of an IPv6 address may be any text
 		if _, err := expand(ctx, []string{bad}, nil); err == nil || !strings.Contains(err.Error(), "is not a host name") {
 			t.Errorf("%q: got %v, want a refusal before any lookup", bad, err)
 		}
 	}
 	if _, err := parsePrefixes("10.0.0.300"); err == nil {
 		t.Error("a bad -exclude was accepted")
+	}
+	// A zone that reads like an interface name is fine, and -exclude holds for such an address too.
+	local, _ := parsePrefixes("fe80::/10")
+	if got, err := expand(ctx, []string{"fe80::1%eth0", "fe80::2%7"}, nil); err != nil || len(got) != 2 {
+		t.Errorf("addresses with a zone: %v %v", got, err)
+	}
+	if got, err := expand(ctx, []string{"fe80::1%eth0"}, local); err != nil || len(got) != 0 {
+		t.Errorf("an excluded address with a zone is still a target: %v %v", got, err)
+	}
+	// Excluded addresses are walked as well, so a huge range is refused before the walk starts.
+	everything, _ := parsePrefixes("::/0,0.0.0.0/0")
+	for _, huge := range []string{"::/0", "10.0.0.0/7"} {
+		if _, err := expand(ctx, []string{huge}, everything); err == nil || !strings.Contains(err.Error(), "more than 65536") {
+			t.Errorf("%s with everything excluded: got %v, want a refusal", huge, err)
+		}
 	}
 }
 
@@ -253,6 +269,88 @@ func TestHostileBanner(t *testing.T) {
 	}
 }
 
+// safe is what every text from a scanned host must be before it is shown anywhere.
+func safe(s string) bool {
+	for _, c := range []byte(s) {
+		if c < 0x20 || c > 0x7e {
+			return false
+		}
+	}
+	return len(s) <= 100 && !strings.Contains(s, "##") && !strings.HasPrefix(s, "::")
+}
+
+// GitHub Actions and Azure Pipelines look for "##[" and "##vso[" anywhere in a log line, TeamCity
+// for "##teamcity[". Neither a scanned host nor a mistyped argument may put one there.
+func TestNoCICommands(t *testing.T) {
+	a := serve(t, "220 ##[error]x ##vso[task.setvariable variable=A]1 ##teamcity[y] ###\r\n")
+	b := serve(t, "::add-mask::x\r\n")
+	summary := filepath.Join(t.TempDir(), "summary.md")
+	ports := fmt.Sprintf("%d,%d", a, b)
+	_, table, _ := scan(t, "-banner", "-summary", summary, "-p", ports, "127.0.0.1")
+	_, _, results := scan(t, "-banner", "-json", "-p", ports, "127.0.0.1")
+	md, _ := os.ReadFile(summary)
+	if len(results) != 2 || !safe(results[0].Banner) || !safe(results[1].Banner) || results[0].Banner == "" || results[1].Banner == "" {
+		t.Errorf("banners in the JSON: %+v", results)
+	}
+	// The report's own heading starts with "### "; nothing else in it or in the table may.
+	if strings.Contains(table+strings.TrimPrefix(string(md), "### "), "##") || !strings.Contains(table, ":.add-mask::x") ||
+		!strings.Contains(table, "220 #.[error]x #.vso[task.setvariable variable=A]1 #.teamcity[y] #.#") {
+		t.Errorf("table:\n%s\nsummary:\n%s", table, md)
+	}
+	// An error message repeats what was typed. It stays one line and carries no command either.
+	for _, args := range [][]string{{"##[error]x"}, {"-p", "##vso[x]", "127.0.0.1"}, {"-exclude", "##[x]", "127.0.0.1"},
+		{"-baseline", "none\n::error::x", "127.0.0.1"}, {"-i", "none\x1b[2J", "x"}, {"-rate", "##[x]", "x"}} {
+		var out, errs bytes.Buffer
+		code := run(args, strings.NewReader(""), &out, &errs)
+		if msg := errs.String(); code != 2 || strings.Contains(msg, "##") || strings.Count(msg, "\n") != 1 || strings.Contains(msg, "\x1b") || !strings.HasPrefix(msg, "portlight: ") {
+			t.Errorf("%q: exit %d, message %q", args, code, msg)
+		}
+	}
+}
+
+func FuzzClean(f *testing.F) {
+	f.Add([]byte("SSH-2.0-OpenSSH_9.9\r\n"))
+	f.Add([]byte("\r\n::error::x ##[y] ###vso[\x1b[2J\xff"))
+	f.Fuzz(func(t *testing.T, said []byte) {
+		if got := clean(said); !safe(got) {
+			t.Errorf("%q became %q", said, got)
+		}
+	})
+}
+
+// FuzzHead plays a server that answers the HEAD request with anything at all.
+func FuzzHead(f *testing.F) {
+	f.Add([]byte("HTTP/1.1 200 OK\r\nServer: nginx\r\n\r\n"))
+	f.Add([]byte("HTTP/1.1 99999999999999999999 \r\nserver:##[x]\nServer\n:\r\n"))
+	f.Add([]byte("-ERR ##vso[x]\r\n"))
+	f.Fuzz(func(t *testing.T, answer []byte) {
+		client, server := net.Pipe()
+		go func() {
+			server.Read(make([]byte, 512)) // the request
+			server.Write(answer)
+			server.Close()
+		}()
+		info, banner := head(client, "h.example:80", make([]byte, 1024))
+		client.Close()
+		if !safe(banner) || info != nil && !safe(info.Server) {
+			t.Errorf("%q became %q and %+v", answer, banner, info)
+		}
+	})
+}
+
+func FuzzPorts(f *testing.F) {
+	f.Add("22,80,8000-8100,db")
+	f.Add("65535-1,,all,-,0x10")
+	f.Fuzz(func(t *testing.T, spec string) {
+		ports, err := parsePorts(spec)
+		for i, p := range ports {
+			if err != nil || p < 1 || p > 65535 || i > 0 && p <= ports[i-1] {
+				t.Fatalf("%q: %v %v", spec, ports[:min(len(ports), 5)], err)
+			}
+		}
+	})
+}
+
 func TestExpectations(t *testing.T) {
 	open, other := serve(t, ""), serve(t, "")
 	ports := fmt.Sprintf("%d,%d", open, other)
@@ -273,6 +371,21 @@ func TestExpectations(t *testing.T) {
 	if code, out, _ := scan(t, "-p", strconv.Itoa(open), "-allow", "none", "localhost"); code != 1 ||
 		!strings.Contains(out, fmt.Sprintf("Unexpected: localhost:%d is open on 127.0.0.1\n", open)) {
 		t.Errorf("a host name: exit %d\n%s", code, out)
+	}
+	// A baseline may name IPv6 addresses, as -o writes them; "::1" starts with two colons.
+	six := filepath.Join(dir, "six.json")
+	os.WriteFile(six, []byte(`{"host":"::1","ip":"::1","port":22,"state":"open"}`+"\n"+`{"host":"fe80::1%eth0","port":22}`+"\n"), 0o644)
+	if p, err := loadPolicy("", six); err != nil || len(p.base) != 2 {
+		t.Errorf("a baseline with IPv6 addresses: %v", err)
+	}
+	os.WriteFile(six, []byte(`{"host":"::1%<b>","port":22}`+"\n"), 0o644)
+	if _, err := loadPolicy("", six); err == nil {
+		t.Error("a baseline with a host that is not a name or an address was accepted")
+	}
+	if _, err := os.Stat("/dev/full"); err == nil { // on Linux, a file that is always full
+		if code, _, _ := scan(t, "-all", "-o", "/dev/full", "-p", ports, "127.0.0.1"); code != 2 {
+			t.Errorf("a report that could not be written: exit %d, want 2", code)
+		}
 	}
 	if code, out, _ := scan(t, "-p", ports, "-baseline", first, "127.0.0.1"); code != 0 || strings.Contains(out, "Unexpected") {
 		t.Errorf("same as the baseline: exit %d\n%s", code, out)

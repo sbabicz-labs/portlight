@@ -68,7 +68,8 @@ runs:
         dir="$(mktemp -d)"
         exe="$dir/portlight"
         [ "${RUNNER_OS:-}" = Windows ] && exe="$exe.exe"
-        (cd "$SOURCE" && CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false go build -trimpath -o "$exe" .) \
+        # GOOS, GOARCH and GOWORK of the job do not apply: the scanner runs here, built from these files alone.
+        (cd "$SOURCE" && CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false GOOS= GOARCH= GOWORK=off go build -trimpath -o "$exe" .) \
           || { echo "::error::portlight did not build. It needs Go 1.21 or newer on the runner."; exit 2; }
 
         args=(-q -i - -p "$INPUT_PORTS" -rate "$INPUT_RATE" -timeout "$INPUT_TIMEOUT" -o "$INPUT_REPORT" -summary "$GITHUB_STEP_SUMMARY")

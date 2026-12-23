@@ -78,8 +78,16 @@ func buildVersion() string {
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// An error message repeats what was typed: a target, a path. It stays on one line and carries
+	// no CI command, whatever was in there.
 	fail := func(format string, a ...any) int {
-		fmt.Fprintf(stderr, "portlight: "+format+"\n", a...)
+		msg := strings.Map(func(r rune) rune {
+			if unicode.IsPrint(r) {
+				return r
+			}
+			return '.'
+		}, fmt.Sprintf(format, a...))
+		fmt.Fprintln(stderr, "portlight: "+defuse(msg))
 		return 2
 	}
 	var o struct {
@@ -249,9 +257,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail("%v", err)
 		}
-		writeJSON(f, results)
-		if err := f.Close(); err != nil {
-			return fail("%v", err)
+		buf := bufio.NewWriter(f)
+		writeJSON(buf, results)
+		err = buf.Flush() // a full disk must not leave half a report behind an exit code of 0
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return fail("-o: %v", err)
 		}
 	}
 	if o.summary != "" {
@@ -476,7 +489,7 @@ func loadPolicy(allow, baseline string) (policy, error) {
 				continue
 			}
 			var r Result
-			if err := json.Unmarshal(lines.Bytes(), &r); err != nil || !validHost(strings.ReplaceAll(r.Host, ":", ".")) || r.Port < 1 || r.Port > 65535 {
+			if err := json.Unmarshal(lines.Bytes(), &r); err != nil || !validTarget(r.Host) || r.Port < 1 || r.Port > 65535 {
 				return p, fmt.Errorf("-baseline: %s, line %d: not a line that portlight -o wrote", baseline, n)
 			}
 			if r.State == "" || r.State == "open" {

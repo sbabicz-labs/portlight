@@ -63,7 +63,7 @@ func expand(ctx context.Context, specs []string, exclude []netip.Prefix) ([]targ
 	add := func(host string, ip netip.Addr) error {
 		ip = ip.Unmap()
 		for _, x := range exclude {
-			if x.Contains(ip) {
+			if x.Contains(ip.WithZone("")) { // a prefix never contains an address that has a zone
 				return nil
 			}
 		}
@@ -83,6 +83,10 @@ func expand(ctx context.Context, specs []string, exclude []netip.Prefix) ([]targ
 	}
 	for _, spec := range specs {
 		if pfx, err := netip.ParsePrefix(spec); err == nil {
+			// Excluded addresses are walked too: without this, "::/0 -exclude ::/0" would never end.
+			if pfx.Addr().BitLen()-pfx.Bits() > 24 {
+				return nil, fmt.Errorf("%s: more than %d addresses in one run: split the range", spec, maxAddrs)
+			}
 			pfx = pfx.Masked()
 			for ip := pfx.Addr(); pfx.Contains(ip); ip = ip.Next() {
 				if err := add("", ip); err != nil {
@@ -91,7 +95,7 @@ func expand(ctx context.Context, specs []string, exclude []netip.Prefix) ([]targ
 			}
 			continue
 		}
-		if ip, err := netip.ParseAddr(spec); err == nil {
+		if ip, err := netip.ParseAddr(spec); err == nil && validTarget(spec) {
 			if err := add("", ip); err != nil {
 				return nil, err
 			}
@@ -126,6 +130,16 @@ func validHost(s string) bool {
 		}
 	}
 	return true
+}
+
+// validTarget reports whether s is a host name or an address that is safe to print. The zone of an
+// IPv6 address ("fe80::1%eth0") may be any text as far as the parser cares, so it is held to the
+// characters of a name as well.
+func validTarget(s string) bool {
+	if ip, err := netip.ParseAddr(s); err == nil {
+		return ip.Zone() == "" || validHost(ip.Zone())
+	}
+	return validHost(s)
 }
 
 func parsePrefixes(list string) ([]netip.Prefix, error) {
@@ -419,9 +433,14 @@ func head(c net.Conn, hostport string, buf []byte) (*HTTPInfo, string) {
 	return info, ""
 }
 
+// defuse breaks what CI systems take for a command wherever it stands in a log line: "##[error]"
+// in GitHub Actions, "##vso[task.setvariable ...]" in Azure Pipelines, "##teamcity[...]" in
+// TeamCity. All of them need two hash signs in a row.
+func defuse(s string) string { return strings.ReplaceAll(s, "##", "#.") }
+
 // clean makes text from a remote service safe to print: its first line, at most 100 characters,
-// printable ASCII only. Everything a scanned host says goes through here before it reaches a
-// terminal, a log or a report.
+// printable ASCII only, and nothing a CI system reads as a command. Everything a scanned host
+// says goes through here before it reaches a terminal, a log or a report.
 func clean(b []byte) string {
 	b = bytes.TrimLeft(b, "\r\n")
 	if i := bytes.IndexAny(b, "\r\n"); i >= 0 {
@@ -435,5 +454,9 @@ func clean(b []byte) string {
 		}
 		out[i] = c
 	}
-	return strings.TrimSpace(string(out))
+	s := defuse(strings.TrimSpace(string(out)))
+	if strings.HasPrefix(s, "::") { // "::error::" is a GitHub Actions command at the start of a line
+		s = ":." + s[2:]
+	}
+	return s
 }
