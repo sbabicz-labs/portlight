@@ -1,0 +1,89 @@
+name: portlight
+description: Scan the hosts you run for open TCP ports, and fail the job when a port is open that should not be.
+author: sbabicz
+branding:
+  icon: anchor
+  color: blue
+
+inputs:
+  targets:
+    description: Host names, IP addresses and CIDR ranges to scan, separated by spaces, commas or new lines.
+    required: true
+  ports:
+    description: "Ports to scan: numbers, ranges and sets, for example 22,80,8000-8100,db. Sets: common, web, db, mail, remote, files, infra, ics, all."
+    default: common
+  allow:
+    description: Ports that may be open, written like ports, or 'none'. Any other open port fails the step. Empty checks nothing.
+    default: ""
+  baseline:
+    description: Path of the report of an earlier run. A port that is open now and was not open then fails the step. Empty checks nothing.
+    default: ""
+  banner:
+    description: "'true' says what answers on each open port: its banner, TLS certificate and HTTP server."
+    default: "false"
+  rate:
+    description: The most new connections per second.
+    default: "10000"
+  timeout:
+    description: How long to wait for an answer, for example 1.5s or 800ms.
+    default: 1.5s
+  report:
+    description: Where to write the results, one JSON object per line.
+    default: portlight.json
+
+outputs:
+  open:
+    description: Number of open ports.
+    value: ${{ steps.scan.outputs.open }}
+  unexpected:
+    description: Number of open ports that neither allow nor baseline expects.
+    value: ${{ steps.scan.outputs.unexpected }}
+  report:
+    description: Path of the JSON report.
+    value: ${{ steps.scan.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      # Inputs reach the script only as environment variables, never as ${{ }} inside `run`: no script injection.
+      env:
+        INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_PORTS: ${{ inputs.ports }}
+        INPUT_ALLOW: ${{ inputs.allow }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_BANNER: ${{ inputs.banner }}
+        INPUT_RATE: ${{ inputs.rate }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_REPORT: ${{ inputs.report }}
+        SOURCE: ${{ github.action_path }}
+      run: |
+        set -uo pipefail
+        case "$INPUT_BANNER" in true|false) ;; *) echo "::error::banner must be true or false"; exit 2 ;; esac
+        command -v go > /dev/null || { echo "::error::portlight is built on the runner and found no Go there. GitHub's own runners have it."; exit 2; }
+
+        # Built from the commit this action is pinned to, by the Go that is on the runner.
+        # The scanner uses the standard library only, so the build downloads nothing: the proxy is off.
+        dir="$(mktemp -d)"
+        exe="$dir/portlight"
+        [ "${RUNNER_OS:-}" = Windows ] && exe="$exe.exe"
+        (cd "$SOURCE" && CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false go build -trimpath -o "$exe" .) \
+          || { echo "::error::portlight did not build. It needs Go 1.21 or newer on the runner."; exit 2; }
+
+        args=(-q -i - -p "$INPUT_PORTS" -rate "$INPUT_RATE" -timeout "$INPUT_TIMEOUT" -o "$INPUT_REPORT" -summary "$GITHUB_STEP_SUMMARY")
+        [ -n "$INPUT_ALLOW" ] && args+=(-allow "$INPUT_ALLOW")
+        [ -n "$INPUT_BASELINE" ] && args+=(-baseline "$INPUT_BASELINE")
+        [ "$INPUT_BANNER" = true ] && args+=(-banner)
+
+        rc=0  # exit code 1 means "an unexpected port is open": keep it for the end
+        printf '%s\n' "$INPUT_TARGETS" | "$exe" "${args[@]}" || rc=$?
+        rm -rf "$dir"
+        if [ "$rc" -le 1 ]; then
+          {
+            echo "open=$(grep -c '"state":"open"' "$INPUT_REPORT")"
+            echo "unexpected=$(grep -c '"unexpected":true' "$INPUT_REPORT")"
+            echo "report=$INPUT_REPORT"
+          } >> "$GITHUB_OUTPUT"
+        fi
+        exit "$rc"

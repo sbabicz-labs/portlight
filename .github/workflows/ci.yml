@@ -1,0 +1,92 @@
+name: CI
+
+# No pull_request trigger: this repository takes no pull requests, so nobody outside it can start a run.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}  # nothing by default; the job asks for exactly what it needs
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and action self-test
+    runs-on: nscloud-ubuntu-24.04-amd64-2x4  # smallest Namespace runner
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # No code from outside this repository runs here: the repository allows only its own actions,
+      # so the checkout is plain git, and nothing is installed.
+      - name: Check out this commit
+        env:
+          TOKEN: ${{ github.token }}  # read-only, and never written to .git/config
+        run: |
+          git init -q .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      # Official images, pinned by digest: the oldest Go the scanner supports and the one releases are
+      # built with. No network inside: the scanner has no dependencies and the tests talk to themselves.
+      - name: Tests on the oldest and newest Go, and every release target compiles
+        run: |
+          for image in \
+            golang:1.21-bookworm@sha256:c6a5b9308b3f3095e8fde83c8bf4d68bd101fce606c1a0a1394522542509dda9 \
+            golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+          do
+            docker run --rm --network none -e GOTOOLCHAIN=local -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/cache \
+              -v "$PWD:/src:ro" -w /src "$image" sh -c '
+                go version && test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./... &&
+                for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+                  CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null . || exit 1
+                done'
+          done
+
+      - name: Open one port on this runner
+        run: |
+          nohup python3 -m http.server 18080 --bind 127.0.0.1 > /dev/null 2>&1 &
+          for i in 1 2 3 4 5 6 7 8 9 10; do (exec 3<>/dev/tcp/127.0.0.1/18080) 2> /dev/null && exit 0; sleep 0.5; done; exit 1
+
+      - name: Scan with the action, the port allowed
+        id: allowed
+        uses: ./
+        with:
+          targets: 127.0.0.1
+          ports: 18000-18100
+          allow: "18080"
+          banner: "true"
+          report: ${{ runner.temp }}/allowed.json
+
+      - name: The action must fail when the port is not allowed
+        id: refused
+        uses: ./
+        continue-on-error: true
+        with:
+          targets: 127.0.0.1
+          ports: 18000-18100
+          allow: none
+          report: ${{ runner.temp }}/refused.json
+
+      - name: A baseline that has the port must pass
+        id: baseline
+        uses: ./
+        with:
+          targets: 127.0.0.1
+          ports: 18000-18100
+          baseline: ${{ runner.temp }}/allowed.json
+          report: ${{ runner.temp }}/baseline.json
+
+      - name: Check the three results
+        env:
+          ALLOWED: ${{ steps.allowed.outcome }} ${{ steps.allowed.outputs.open }} ${{ steps.allowed.outputs.unexpected }}
+          REFUSED: ${{ steps.refused.outcome }} ${{ steps.refused.outputs.open }} ${{ steps.refused.outputs.unexpected }}
+          BASELINE: ${{ steps.baseline.outcome }} ${{ steps.baseline.outputs.open }} ${{ steps.baseline.outputs.unexpected }}
+        run: |
+          echo "allowed: $ALLOWED; refused: $REFUSED; baseline: $BASELINE"
+          [ "$ALLOWED" = "success 1 0" ] && [ "$REFUSED" = "failure 1 1" ] && [ "$BASELINE" = "success 1 0" ]
+          grep -q '"server":"SimpleHTTP' "$RUNNER_TEMP/allowed.json"

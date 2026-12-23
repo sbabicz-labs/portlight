@@ -1,0 +1,274 @@
+# portlight
+
+A small, fast TCP port scanner for the hosts and networks you run.
+
+It is one file to run, built from Go's standard library alone: no root, no libpcap, no dependencies. It finds the open ports, says what answers on them, and in CI it fails the job when a port is open that should not be.
+
+```
+$ portlight -banner target.lab
+TARGET                   PORT  SERVICE     RTT    INFO
+target.lab (172.18.0.2)  22    ssh         100µs  SSH-2.0-OpenSSH_9.9 lab
+target.lab (172.18.0.2)  25    smtp        100µs  220 lab ESMTP
+target.lab (172.18.0.2)  80    http        100µs  HTTP 200 SimpleHTTP/0.6 Python/3.13.18
+target.lab (172.18.0.2)  443   https       100µs  TLS 1.3, target.lab, until 2027-12-23 | HTTP 200 SimpleHTTP/0.6 Python/3.13.18
+target.lab (172.18.0.2)  5432  postgresql  100µs
+target.lab (172.18.0.2)  6379  redis       100µs
+target.lab (172.18.0.2)  8080  http-alt    100µs  HTTP 200 SimpleHTTP/0.6 Python/3.13.18
+
+122 probes (1 address, 122 ports each) in 1.6 s: 7 open, 108 closed, 7 filtered
+```
+
+Scan only hosts and networks that are yours, or that you have permission to test.
+
+## Quick start
+
+```sh
+git clone https://github.com/sbabicz-labs/portlight
+cd portlight
+go build .            # Go 1.21 or newer; the build downloads nothing
+./portlight -banner your-host.example
+```
+
+Released versions, their commit hashes and ready-made files for Linux, macOS and Windows are listed under [Versions](#versions).
+
+```sh
+portlight 10.0.0.0/24                          # the common ports of 256 addresses
+portlight -p all db1.example                   # all 65,535 ports of one host
+portlight -p web,db,22 -banner -i hosts.txt    # chosen ports of the hosts in a file, and what answers there
+portlight -json 10.0.0.5 | jq .port            # one JSON object per open port
+portlight -allow 22,443 web1.example           # exit code 1 if anything else is open
+```
+
+## What it does
+
+**Three answers per port.** *open*: the connection was accepted. *closed*: the host refused it, so the host is there and nothing listens. *filtered*: no answer came, which is what a firewall that drops packets looks like.
+
+**No privileges.** Each probe is a full TCP connection, made the way any program makes one. That needs no root and no packet library, and it works the same in a container, on a laptop and on a CI runner. A connection that opens is closed with a reset at once, as nmap's connect scan does, so neither side keeps it around.
+
+**Ports by name.** Without `-p` it scans the 122 ports of the set `common`: services people run, and services nobody should expose (Docker, etcd, Redis, the Kubernetes kubelet, Android debugging, Modbus and more). Other sets are `web`, `db`, `mail`, `remote`, `files`, `infra`, `ics` and `all`. Sets, numbers and ranges mix: `-p web,db,22,8000-8100`.
+
+**Targets.** Host names, addresses and CIDR ranges, IPv4 and IPv6, on the command line, from a file or from standard input. A name with several addresses is scanned on each of them. `-exclude` leaves addresses out. One run takes at most 65,536 addresses: portlight is for your own networks, it is not built to sweep the internet, and there is no option to lift this.
+
+**A scrambled order.** The probes of a run are spread over all hosts and ports in a pseudo-random order instead of sweeping one host port by port, so no host gets the whole load at once. The order is computed, not stored: the same idea as in masscan and zmap, here as a four-round Feistel network.
+
+**A pace that adapts.** A scan starts at 1,000 new connections a second and speeds up, at most doubling per second, towards the limit of `-rate` (10,000 unless you say otherwise). As in nmap, only answers speed it up: a scan into silence, behind a firewall that drops everything, never accelerates. When an answer took about a second, the operating system had to send its packet twice, so a packet was lost on the way: the pace halves.
+
+**Lost packets do not become wrong answers.** With the default timeout of 1.5 seconds the operating system sends each unanswered connection request a second time. When the scan has seen packets get lost, it also asks a silent port once more before calling it filtered.
+
+**What answers.** `-banner` reads what a service says first (SSH, SMTP, FTP, MySQL). A silent port gets a TLS handshake, which reports the protocol version and the certificate's name and end date, and one `HEAD` request, which reports the status and the `Server` header. Everything a scanned host says is cut to one line of printable ASCII before it is shown.
+
+**Expected ports.** `-allow` and `-baseline` say what may be open. Any other open port is *unexpected*: it is marked, and the exit code is 1.
+
+## Options
+
+```
+What to scan
+  -p LIST          ports: numbers, ranges and sets, for example 22,80,8000-8100,db   (default: common)
+                   sets: common (122 ports), web, db, mail, remote, files, infra, ics, all
+  -i FILE          read more targets from FILE, one or more per line; "-" reads standard input
+  -exclude LIST    addresses and CIDR ranges to leave out
+
+How to scan
+  -rate N          the most new connections per second   (default: 10000)
+                   A scan starts at 1000 and speeds up while answers come back promptly.
+  -c N             connections open at the same time   (default: 1000)
+  -timeout TIME    how long to wait for an answer   (default: 1.5s)
+  -retries N       how often to ask again after no answer   (default: 0, and once on its own
+                   while the scan sees packets get lost)
+  -banner          say what answers on each open port: its banner, TLS certificate and HTTP server
+
+What to report
+  -json            print one JSON object per open port instead of the table
+  -all             include closed and filtered ports in the JSON
+  -o FILE          also write the results to FILE as JSON lines
+  -summary FILE    append a Markdown report to FILE; in GitHub Actions use "$GITHUB_STEP_SUMMARY"
+  -q               no progress line
+
+What to expect
+  -allow LIST      ports that may be open, written like -p, or "none"
+  -baseline FILE   the -o file of an earlier run: what was open then may be open now
+                   With either option, any other open port is unexpected.
+
+  -version         print the version
+
+Exit code: 0 the scan ran, 1 an unexpected port is open, 2 the scan could not run.
+```
+
+Options may stand before, between and after the targets. A target that cannot be resolved stops the run with exit code 2, so a typing error in a host list cannot pass as "nothing open".
+
+## Expected ports
+
+Two ways to say what may be open. They can be combined.
+
+A list, for every target:
+
+```
+$ portlight -allow 22,web target.lab
+TARGET                   PORT  SERVICE     RTT    INFO
+target.lab (172.18.0.2)  22    ssh         100µs
+target.lab (172.18.0.2)  25    smtp        100µs  UNEXPECTED
+target.lab (172.18.0.2)  80    http        100µs
+target.lab (172.18.0.2)  443   https       100µs
+target.lab (172.18.0.2)  5432  postgresql  100µs  UNEXPECTED
+target.lab (172.18.0.2)  6379  redis       100µs  UNEXPECTED
+target.lab (172.18.0.2)  8080  http-alt    100µs
+
+122 probes (1 address, 122 ports each) in 1.6 s: 7 open, 108 closed, 7 filtered
+Unexpected: target.lab:25 (smtp) is open
+Unexpected: target.lab:5432 (postgresql) is open
+Unexpected: target.lab:6379 (redis) is open
+$ echo $?
+1
+```
+
+Or the result of an earlier run, per host. Scan once, look at the result, and keep the file, for example in the repository of your infrastructure:
+
+```sh
+portlight -i hosts.txt -o ports.json            # the state you have looked at and accept
+portlight -i hosts.txt -baseline ports.json     # later: exit code 1 if a port is open that was not open then
+```
+
+A baseline compares host names and port numbers, not addresses, so it survives a host that changes its address. A port that was open in the baseline and is not open now is reported as `No longer open` and does not change the exit code.
+
+## GitHub Action
+
+The repository is also an action. It builds the scanner on the runner from the commit you pin, with the Go that GitHub's runners already have, and downloads nothing.
+
+```yaml
+name: Open ports
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ports:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: sbabicz-labs/portlight@0000000000000000000000000000000000000000  # the commit of a version, see Versions
+        with:
+          targets: |
+            www.example.org
+            203.0.113.0/28
+          allow: 80,443
+          banner: "true"
+```
+
+The step fails when a port is open that `allow` or `baseline` does not expect, and each such port becomes an error annotation on the run. The job summary shows the table of open ports. The job needs no permissions and no secrets.
+
+To compare with a baseline, keep the file in your repository and check it out first:
+
+```yaml
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sbabicz-labs/portlight@0000000000000000000000000000000000000000  # the commit of a version, see Versions
+        with:
+          targets: www.example.org
+          baseline: ports.json
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `targets` | | Host names, addresses and CIDR ranges, separated by spaces, commas or new lines. Required. |
+| `ports` | `common` | As for `-p`. |
+| `allow` | | Ports that may be open, or `none`. Empty checks nothing. |
+| `baseline` | | Path of the report of an earlier run. Empty checks nothing. |
+| `banner` | `false` | `true` says what answers on each open port. |
+| `rate` | `10000` | The most new connections per second. |
+| `timeout` | `1.5s` | How long to wait for an answer. |
+| `report` | `portlight.json` | Where to write the results as JSON lines. |
+
+| Output | Meaning |
+| --- | --- |
+| `open` | Number of open ports. |
+| `unexpected` | Number of open ports that were not expected. |
+| `report` | Path of the JSON report. |
+
+A hosted runner scans from GitHub's addresses, so the result is the view from outside: a port that your firewall opens only for your office shows as filtered. That is usually the view you want to watch. For the view from inside, run the action on a runner inside the network.
+
+## JSON output
+
+`-json` prints one object per open port, `-o FILE` writes the same lines to a file, and `-all` adds the closed and filtered ports. The lines are sorted by host and port.
+
+```json
+{"host":"target.lab","ip":"172.18.0.2","port":443,"state":"open","service":"https","rtt_ms":0.2,"tls":{"version":"TLS 1.3","subject":"target.lab","names":["target.lab"],"issuer":"target.lab","not_after":"2027-12-23"},"http":{"status":200,"server":"SimpleHTTP/0.6 Python/3.13.18"}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `host`, `ip` | The target as you named it, and the address that was scanned. |
+| `port`, `state` | The port and `open`, `closed` or `filtered`. |
+| `service` | The usual service on that port number. It is a name from a table, not a finding. |
+| `rtt_ms` | How long the answer took, in milliseconds. |
+| `banner` | With `-banner`: the first line the service sent. |
+| `tls` | With `-banner`: protocol version, certificate subject, up to three of its names, issuer and last day of validity. |
+| `http` | With `-banner`: status code and `Server` header of the answer to `HEAD /`. |
+| `unexpected` | `true` when `-allow` or `-baseline` does not expect this open port. |
+
+## Next to other tools
+
+portlight takes ideas from the scanners that came before it.
+
+| From | What |
+| --- | --- |
+| [nmap](https://nmap.org/book/man-performance.html) | The three port states. A pace that only answers can speed up and that lost packets slow down. Asking again when the network loses packets. Closing a connect scan with a reset. |
+| [masscan](https://github.com/robertdavidgraham/masscan) and [zmap](https://github.com/zmap/zmap) | A scrambled order over all hosts and ports that is computed instead of stored. A rate you can set. |
+| [RustScan](https://github.com/RustScan/RustScan) | A connect scan with many connections at once, so that speed needs no privileges. |
+| [naabu](https://github.com/projectdiscovery/naabu) | One JSON object per line, targets from standard input, excluded addresses, a single file to run. |
+
+What it leaves out on purpose: SYN scanning with raw packets (it needs root, and in naabu also libpcap), UDP, the detection of operating systems and service versions, and scripts. For that depth, hand portlight's findings to nmap:
+
+```sh
+nmap -sV -p "$(portlight -json host.example | jq -r .port | paste -sd, -)" host.example
+```
+
+**Measured in a lab.** One target in a Docker network on one laptop: 11 open ports, a firewall rule that drops 1,000 ports without an answer, and 64,524 ports that refuse. All 65,535 ports were scanned, portlight with its default options, nmap 7.95 as `nmap -sT -T4 -p-`.
+
+| Network | portlight | nmap | Result |
+| --- | --- | --- | --- |
+| no loss | 10.0 s | 2.0 s | Both: the same 11 open, 64,524 closed, 1,000 filtered. |
+| 1% of the answers lost | 27 to 32 s | 148 s | Both had every port right. |
+| 5% of the answers lost | 35 to 36 s | 238 s | Both found all 11 open ports. nmap had every port right; portlight had every port right in two of three runs and reported 2 closed ports as filtered in the third. |
+
+On a fast and clean network nmap is quicker: it ramps up faster and waits less for ports that do not answer. With lost packets both slow down, and here portlight was the quicker one. portlight's times are from three runs each, nmap's from one. These are three situations on one machine, not a benchmark: the round trip was 0.1 ms, and a real network behaves differently. With `-rate 50000 -c 4000` portlight needed 7.0 s for the same scan without loss.
+
+## How it was tested
+
+- **Tests.** `go test -race ./...` runs 10 tests against services the tests start themselves: the three states, banners, TLS and HTTP, the allow list and the baseline, the command line, the pace, and the order of the probes (every probe exactly once, for ten sizes and three keys). They pass on Go 1.21.13 and Go 1.27.5, in the official images pinned by digest, without network.
+- **Broken on purpose.** Nine bugs were put into the scanner one at a time, among them: banner bytes not cleaned, a refused port reported as filtered, an unexpected port that does not fail the run, a lost packet that does not slow the pace. Each one made a test fail.
+- **Against nmap.** In the lab described above, portlight and nmap 7.95 gave every one of the 65,535 ports the same state.
+- **With lost packets.** With 1% of the answers lost, three full scans had every port right. With 5% lost, three full scans found all 11 open ports each time; two of them had every port right, and the third reported 2 of 64,524 closed ports as filtered.
+- **A hostile host.** A test service answers with terminal escape codes, Markdown, HTML, a 300-character line and a second line that tries to give a command to the CI runner. One test checks that none of it reaches the table, the Markdown report or the CI log.
+- **The same bytes.** The six release files were built twice, on macOS and in the pinned Linux image of Go 1.27.5. All six pairs are identical.
+- **The action.** Its script was run locally in three configurations, and the workflow and the action file score 100 of 100 in [actions-security-audit](https://github.com/sbabicz-labs/actions-security-audit).
+
+## Limitations
+
+- It makes full connections, so a service can log each one, and it is slower than a SYN scanner over very large ranges. That is the price of needing no privileges.
+- TCP only.
+- *filtered* means "no answer within the timeout". On a path slower than 1.5 seconds, raise `-timeout`.
+- There is no host discovery: every address of a range gets every probe. A range that is mostly empty takes about addresses × ports × timeout ÷ `-c` seconds, for example 42 s for a /24 with one live host and the common ports.
+- Lost packets are noticed through the operating system's second connection request, which Linux and macOS send after one second. With a timeout below that, or on a system that waits longer, set `-retries 1`.
+- Behind a small router, thousands of unanswered connection requests can fill its connection table. Lower `-c` there.
+- `-banner` sends a TLS hello and a `HEAD` request to ports that stay silent. Some services log that as an error.
+- The service name is the usual one for the port number. Only `-banner` looks at what is really there.
+- IPv6 ranges work up to 65,536 addresses, a /112.
+- The Windows files are built and were not run.
+
+## Versions
+
+The first version is listed here in the commit after its release.
+
+## Contributing
+
+Pull requests and issues are switched off: this repository takes no contributions. Fork it if you want to change it.
+
+## License
+
+[MIT](LICENSE)
