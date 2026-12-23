@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -268,6 +269,11 @@ func TestExpectations(t *testing.T) {
 	if code, out, _ := scan(t, "-p", ports, "-allow", "none", "127.0.0.1"); code != 1 || strings.Count(out, "Unexpected: ") != 2 {
 		t.Errorf("-allow none: exit %d\n%s", code, out)
 	}
+	// A name can have several addresses and each is scanned, so a finding on a name says where.
+	if code, out, _ := scan(t, "-p", strconv.Itoa(open), "-allow", "none", "localhost"); code != 1 ||
+		!strings.Contains(out, fmt.Sprintf("Unexpected: localhost:%d is open on 127.0.0.1\n", open)) {
+		t.Errorf("a host name: exit %d\n%s", code, out)
+	}
 	if code, out, _ := scan(t, "-p", ports, "-baseline", first, "127.0.0.1"); code != 0 || strings.Contains(out, "Unexpected") {
 		t.Errorf("same as the baseline: exit %d\n%s", code, out)
 	}
@@ -295,6 +301,28 @@ func TestExpectations(t *testing.T) {
 	os.WriteFile(first, []byte("not json\n"), 0o644)
 	if code, out, _ := scan(t, "-baseline", first, "127.0.0.1"); code != 2 || !strings.Contains(out, "line 1") {
 		t.Errorf("a broken baseline: exit %d\n%s", code, out)
+	}
+}
+
+// From a machine with IPv6 switched off, a connection to an IPv6 address fails at once with "no
+// local address". Version 1.0.0 took that for a shortage of local ports and asked again without end.
+func TestUnreachableFromHere(t *testing.T) {
+	real := connect
+	defer func() { connect = real }()
+	connect = func(context.Context, time.Duration, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)}
+	}
+	done := make(chan Result, 1)
+	go func() {
+		done <- scanner{timeout: time.Second, pace: newPace(1000)}.probe(context.Background(), target{"h.example", netip.MustParseAddr("2001:db8::1")}, 80)
+	}()
+	select {
+	case r := <-done:
+		if r.State != "filtered" {
+			t.Errorf("an address this machine cannot reach is %s, want filtered", r.State)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still asking after 10 seconds")
 	}
 }
 

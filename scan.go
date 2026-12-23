@@ -278,8 +278,13 @@ func (s scanner) run(ctx context.Context, targets []target, ports []int, key uin
 	wg.Wait()
 }
 
+// connect is a variable so that a test can make a connection fail in a chosen way.
+var connect = func(ctx context.Context, timeout time.Duration, addr string) (net.Conn, error) {
+	return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
+}
+
 func (s scanner) dial(ctx context.Context, addr string) (net.Conn, error) {
-	return (&net.Dialer{Timeout: s.timeout}).DialContext(ctx, "tcp", addr)
+	return connect(ctx, s.timeout, addr)
 }
 
 // probe makes one full TCP connection, as any program does: it needs no privileges and no packet
@@ -287,7 +292,7 @@ func (s scanner) dial(ctx context.Context, addr string) (net.Conn, error) {
 func (s scanner) probe(ctx context.Context, t target, port int) Result {
 	r := Result{Host: t.host, IP: t.ip.String(), Port: port, State: "filtered", Service: services[port], addr: t.ip}
 	addr := netip.AddrPortFrom(t.ip, uint16(port)).String()
-	for try := 0; ctx.Err() == nil; {
+	for try, waits := 0, 0; ctx.Err() == nil; {
 		start := time.Now()
 		conn, err := s.dial(ctx, addr)
 		rtt := time.Since(start)
@@ -309,10 +314,14 @@ func (s scanner) probe(ctx context.Context, t target, port int) Result {
 			r.State, r.RTT = "closed", ms(rtt)
 			s.pace.answered(time.Now(), rtt, try > 0)
 			return r
-		case isErrno(err, syscall.EMFILE, syscall.ENFILE, syscall.EADDRNOTAVAIL, syscall.ENOBUFS, 10024, 10048, 10055):
+		case isErrno(err, syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, 10024, 10055),
+			isErrno(err, syscall.EADDRNOTAVAIL, 10048) && waits < 20:
 			// This machine ran out of sockets or local ports. That says nothing about the target:
-			// wait and ask again. The slot stays taken, so the scan slows itself down.
-			// ponytail: no upper limit on the waiting; check the file limit up front if a scan ever stalls here.
+			// wait and ask again. The slot stays taken, so the scan slows itself down. Sockets come
+			// back when other probes finish, so that wait ends. "No local address" can also mean
+			// that this machine cannot reach the address at all, an IPv6 address from a machine
+			// with IPv6 switched off: that never changes, so it gets two seconds and no more.
+			waits++
 			time.Sleep(100 * time.Millisecond)
 		case try < s.retries || try == 0 && s.pace.lossy(time.Now()):
 			try++

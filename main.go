@@ -194,7 +194,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if r.State == "open" {
 			r.Unexpected = expect.active && !expect.allows(r)
 			if live {
-				fmt.Fprintf(stderr, "\r\033[K+ %s %s\n", hostport(r), r.Service)
+				fmt.Fprintf(stderr, "\r\033[K+ %s %s%s\n", hostport(r), r.Service, where(r))
 			}
 		}
 		if r.State == "open" || o.all {
@@ -271,14 +271,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		table(stdout, open, expect.active)
 		fmt.Fprintln(stdout, tally)
 		for _, r := range unexpected {
-			fmt.Fprintf(stdout, "Unexpected: %s is open\n", named(r))
+			fmt.Fprintf(stdout, "Unexpected: %s is open%s\n", named(r), where(r))
 		}
 		for _, r := range gone {
 			fmt.Fprintf(stdout, "No longer open: %s\n", named(r))
 		}
 		if os.Getenv("GITHUB_ACTIONS") == "true" { // annotations on the run page
 			for _, r := range unexpected {
-				fmt.Fprintf(stdout, "::error title=Unexpected open port::%s is open\n", named(r))
+				fmt.Fprintf(stdout, "::error title=Unexpected open port::%s is open%s\n", named(r), where(r))
 			}
 		}
 	}
@@ -313,6 +313,15 @@ func named(r Result) string {
 		return hostport(r)
 	}
 	return hostport(r) + " (" + r.Service + ")"
+}
+
+// where names the address behind a host name. A name can have several addresses, and each one
+// is scanned: without the address, two findings on the same port would read the same.
+func where(r Result) string {
+	if r.IP == "" || r.IP == r.Host {
+		return ""
+	}
+	return " on " + r.IP
 }
 
 func count(n int, one, many string) string {
