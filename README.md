@@ -2,13 +2,82 @@
 
 A small, fast TCP port scanner for the hosts and networks you run.
 
-It is one file to run, built from Go's standard library alone: no root, no libpcap, no dependencies. It finds the open ports, says what answers on them, and in CI it fails the job when a port is open that should not be.
+It is one file to run, built from Go's standard library alone: no root, no libpcap, no dependencies. It finds the open ports, says what answers on them, and in CI it fails the job when a port is open that should not be. Scan only hosts and networks that are yours, or that you have permission to test.
 
 ![Terminal recording. portlight scans slawomirbabicz.com with -banner and lists four open ports on each of two addresses, with the TLS certificate and the HTTP server behind them. A second run with -allow 80,443 marks ports 8080 and 8443 as unexpected and ends with exit code 1.](demo.gif)
 
 The recording shows two real runs of v1.0.1 against the author's own site: the output and its timing are as recorded, only the typing is drawn. The site sits behind Cloudflare, which also answers on ports 8080 and 8443. The second command finds that out.
 
-The same as text, against a lab host with more services:
+## Install
+
+<!-- install: the release tooling writes this block for the newest version -->
+**Linux and macOS**, Intel or ARM. Paste this into a terminal. It downloads the file for your machine from the v1.0.2 release, compares it with the SHA-256 written here, and installs it only if the two are the same:
+
+```sh
+f=portlight-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSLO https://github.com/sbabicz-labs/portlight/releases/download/v1.0.2/$f
+sum=$( (sha256sum $f 2>/dev/null || shasum -a 256 $f) | cut -d' ' -f1)
+if grep -qxF "$sum  $f" <<'SUMS'
+09fcb4a214f8ad926f287838318a9ac4ea22a1afd2245a6c67a0bf88f96d9951  portlight-darwin-amd64
+9c6c105dc625818cb6903471da7dfb07a0dd214bcf108013cc6382186f22e5ab  portlight-darwin-arm64
+1ff2e3ad46a9e9e5f34c96a5f0fab766894f20dbd5e71c9ab3e587487ec1db59  portlight-linux-amd64
+ca57ace03fcb96babdf012de8bcb81af935c1a05c08933ed5db6738f1ba5c3c6  portlight-linux-arm64
+SUMS
+then sudo mkdir -p /usr/local/bin && sudo install -m 755 $f /usr/local/bin/portlight && rm $f && portlight -version
+else echo "$f is missing or is not the file that v1.0.2 released. Nothing was installed." >&2
+fi
+```
+
+**Windows**, in PowerShell:
+
+```powershell
+$f = "portlight-windows-" + $(if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }) + ".exe"
+Invoke-WebRequest https://github.com/sbabicz-labs/portlight/releases/download/v1.0.2/$f -OutFile portlight.exe
+if ((Get-FileHash portlight.exe -Algorithm SHA256).Hash -in "e2372b74438c4d860735b0acddf5fc4393e3f7391f32de407ca3b4398eaa123e", "bfffa57dfdf1a07c5e8c9aeefd21d14704ee2fadf8f75706f780a994b7d49ee2") { .\portlight.exe -version } else { Remove-Item portlight.exe -ErrorAction Ignore; throw "The download is missing or is not the file that v1.0.2 released. Nothing was kept." }
+```
+
+The checksums stand on this page and not next to the download. A file that was changed on the way, or on the release page, does not pass.
+
+**With Go** 1.21 or newer, build that release from its commit. Go checks what it downloads against its public checksum log:
+
+```sh
+go install github.com/sbabicz-labs/portlight@fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
+```
+
+**From source**, with nothing downloaded but the repository:
+
+```sh
+git clone https://github.com/sbabicz-labs/portlight && cd portlight
+git checkout --detach fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
+go build . && ./portlight -version
+```
+<!-- /install -->
+
+### Stay up to date
+
+`portlight -version` prints the version, and `portlight -h` starts with it. After a scan on a terminal, and after `portlight -version` there, portlight says when a newer version is out:
+
+```
+$ portlight -version
+portlight v1.1.0
+portlight v1.1.1 is out, this is v1.1.0. To update: portlight -update
+```
+
+`portlight -update` downloads the newest release and puts it in place of the file that is running. Use `sudo portlight -update` if it was installed with `sudo`. Before it changes anything it checks two things: that the release's list of checksums is signed with portlight's key, which is built into every copy of the program, and that the downloaded file is on that list. A file from anybody else is refused, and so is an older release offered under a newer name. Then nothing changes.
+
+To look for a newer version, portlight asks github.com once a day at most, and only when it runs on a terminal: never in CI, in a pipe, under `sudo` or with `-q`. The request says nothing about you or your scan, and the answer is kept in your cache folder until the next day. `PORTLIGHT_NO_UPDATE_CHECK=1` switches it off. A build that is not a release, from a branch for example, never asks. All of this came with v1.1.0.
+
+## Quick start
+
+```sh
+portlight 10.0.0.0/24                          # the common ports of 256 addresses
+portlight -p all db1.example                   # all 65,535 ports of one host
+portlight -p web,db,22 -banner -i hosts.txt    # chosen ports of the hosts in a file, and what answers there
+portlight -json 10.0.0.5 | jq .port            # one JSON object per open port
+portlight -allow 22,443 web1.example           # exit code 1 if anything else is open
+```
+
+What comes back, here from a lab host with a few services:
 
 ```
 $ portlight -banner target.lab
@@ -22,27 +91,6 @@ target.lab (172.18.0.2)  6379  redis       100µs
 target.lab (172.18.0.2)  8080  http-alt    100µs  HTTP 200 SimpleHTTP/0.6 Python/3.13.18
 
 122 probes (1 address, 122 ports each) in 1.6 s: 7 open, 108 closed, 7 filtered
-```
-
-Scan only hosts and networks that are yours, or that you have permission to test.
-
-## Quick start
-
-```sh
-git clone https://github.com/sbabicz-labs/portlight
-cd portlight
-go build .            # Go 1.21 or newer; the build downloads nothing
-./portlight -banner your-host.example
-```
-
-Released versions, their commit hashes and ready-made files for Linux, macOS and Windows are listed under [Versions](#versions).
-
-```sh
-portlight 10.0.0.0/24                          # the common ports of 256 addresses
-portlight -p all db1.example                   # all 65,535 ports of one host
-portlight -p web,db,22 -banner -i hosts.txt    # chosen ports of the hosts in a file, and what answers there
-portlight -json 10.0.0.5 | jq .port            # one JSON object per open port
-portlight -allow 22,443 web1.example           # exit code 1 if anything else is open
 ```
 
 ## What it does
@@ -95,7 +143,12 @@ What to expect
   -baseline FILE   the -o file of an earlier run: what was open then may be open now
                    With either option, any other open port is unexpected.
 
-  -version         print the version
+  -version         print the version, and on a terminal whether a newer one is out
+  -update          replace this program with the newest release, once its signature is checked
+
+After a scan on a terminal, portlight says when a newer version is out. For that it asks
+github.com once a day at most, and never in CI, in a pipe or with -q.
+PORTLIGHT_NO_UPDATE_CHECK=1 switches it off.
 
 Exit code: 0 the scan ran, 1 an unexpected port is open, 2 the scan could not run.
 ```
@@ -273,26 +326,31 @@ On a fast and clean network nmap is quicker: it ramps up faster and waits less f
 portlight talks to machines it has no reason to trust, and what it prints is read by terminals, CI systems and AI agents.
 
 - **What a scanned host says is data.** One answer is at most 1,024 bytes, read within the timeout. Only its first line is shown, cut to 100 characters of printable ASCII. Text that a CI system would read as a command, wherever it stands in a log line, is broken up: `##[error]` (GitHub Actions), `##vso[...]` (Azure Pipelines) and `##teamcity[...]` become `#.[error]` and so on, and `::` at the start becomes `:.`. In the Markdown report that text sits in a code span, and in the JSON it is escaped.
-- **Nothing is sent but the probe.** That is a connection and, with `-banner`, a TLS hello and one `HEAD` request that names the host. The certificate is read, not trusted. portlight sends no credentials and no telemetry: it connects to the targets and asks your DNS resolver, nothing else.
+- **Nothing is sent but the probe.** That is a connection and, with `-banner`, a TLS hello and one `HEAD` request that names the host. The certificate is read, not trusted. portlight sends no credentials and no telemetry. It connects to the targets and asks your DNS resolver. The one other request is the look for a newer version described under [Stay up to date](#stay-up-to-date): to github.com, once a day at most, on a terminal only, with nothing in it about you or your scan.
 - **Your input is trusted, so keep it yours.** Targets, ports and paths come from the command line, and in the action from the workflow. Do not build them from pull request titles, issue text or other outside data: whoever writes the target list decides what the runner scans, and whoever writes `report` decides which file is overwritten. Host names are held to the characters of DNS names, and an error message repeats its input on one line with the same commands broken up.
 - **What a pass means.** Exit code 0 says that no unexpected port answered from where the scan ran. A target that is down, or a firewall on the way, gives the same answer. With `-all` the report shows which it was.
 - **Results can be sensitive.** The log, the job summary and the report say what is open. In a public repository the log and the summary are public.
 - **Agents.** A banner is text that an attacker may have written for the agent that reads it. `SKILL.md` tells the agent to treat it as data. No scanner can do that for the agent.
+- **An update is checked before it is installed.** `portlight -update` takes the newest release only if its list of checksums carries an Ed25519 signature made with portlight's release key, and only the file that is on that list. The public half of the key is compiled into the program (`update.go`); the private half is not on GitHub. The signature also covers the version, so an older release cannot be offered as a newer one, and portlight never goes back to an older version. What GitHub answers is used as a version number and nothing else.
+- **The first install is checked by you.** The install commands at the top carry the SHA-256 of every file, so the download is compared with this page. The page itself is as trustworthy as the place you read it from: read it on github.com, or in a clone at a commit from the [Versions](#versions) table.
 - **No dependencies.** The files contain portlight's own code and the Go standard library, nothing else. Each release from v1.0.2 on carries an SBOM, see [Versions](#versions).
 
 **Found a security problem?** Report it in private: on the repository's Security tab, choose "Report a vulnerability". Only the maintainer sees the report. Issues and pull requests stay switched off.
 
 ## How it was tested
 
-- **Tests.** `go test -race ./...` runs 12 tests against services the tests start themselves: the three states, banners, TLS and HTTP, the allow list and the baseline, the command line, the pace, an address the machine cannot reach, and the order of the probes (every probe exactly once, for ten sizes and three keys). They pass on Go 1.21.13 and Go 1.27.5, in the official images pinned by digest, without network.
-- **Broken on purpose.** Nineteen bugs were put into the scanner one at a time, among them: banner bytes not cleaned, a refused port reported as filtered, an unexpected port that does not fail the run, a lost packet that does not slow the pace, the endless retry that v1.0.1 removed, and each weakness that v1.0.2 closed. Each one made a test fail.
+- **Tests.** `go test -race ./...` runs 14 tests against services the tests start themselves: the three states, banners, TLS and HTTP, the allow list and the baseline, the command line, the pace, an address the machine cannot reach, the update with a release server and a key of the test's own, the notice of a newer version, and the order of the probes (every probe exactly once, for ten sizes and three keys). They pass on Go 1.21.13 and Go 1.27.5, in the official images pinned by digest, without network.
+- **Broken on purpose.** Thirty-seven bugs were put into the program one at a time, among them: banner bytes not cleaned, a refused port reported as filtered, an unexpected port that does not fail the run, a lost packet that does not slow the pace, the endless retry that v1.0.1 removed, each weakness that v1.0.2 closed, an update whose signature is not checked, an update whose file is not compared with the list, and a look for a newer version in CI. Each one made a test fail.
 - **Against nmap.** In the lab described above, portlight and nmap 7.95 gave every one of the 65,535 ports the same state.
 - **With lost packets.** With 1% of the answers lost, three full scans had every port right. With 5% lost, three full scans found all 11 open ports each time; two of them had every port right, and the third reported 2 of 64,524 closed ports as filtered.
 - **A hostile host.** A test service answers with terminal escape codes, Markdown, HTML, a 300-character line and a second line that tries to give a command to the CI runner. One test checks that none of it reaches the table, the Markdown report or the CI log.
 - **Security review.** The code was read with one question per kind of attacker: what can a scanned host, the author of a target list, a baseline file or an input of the action make portlight do? Seven weaknesses came out of it, the most serious being that a scanned host could put a CI command into the log. v1.0.2 closes them, each with a test; its release notes list them.
 - **Hostile servers.** Against 300 local ports that stay silent, send one byte every 100 ms, send HTTP headers without end or answer with random bytes without end, a scan with `-banner` took 3.8 seconds and 18 MB of memory.
-- **Fuzzing.** Three fuzz targets feed random bytes to the code that cleans a banner, to the code that reads the answer to `HEAD`, and to the parser of port lists. Each ran for 75 seconds, millions of inputs, without a failure. Their seeds run with every `go test`.
-- **Scanners.** `govulncheck` 1.11.0 finds no known vulnerability, in the source and in the six files of a release. `staticcheck` 0.8.2 and `gitleaks` over the whole history report nothing. `gosec` 2.31.0 gives 14 notes, all of them intended: the certificate is not verified because it is only read, the scan order needs no cryptographic randomness, ports are range-checked before they are converted, the paths are the ones you typed, and errors from closing a probe connection do not matter. `zizmor` gives three low notes, all for `uses: ./` in the CI workflow, which runs the action of the commit that was just checked out.
+- **Fuzzing.** Four fuzz targets feed random bytes to the code that cleans a banner, to the code that reads the answer to `HEAD`, to the parser of port lists, and to the check of the version that GitHub answers. The first three ran for 75 seconds each, millions of inputs, without a failure. The fourth found a bug within seconds, before any release had it: a minus sign passed as part of a version number. It is fixed, the input is now a test case, and a minute of fuzzing after the fix found nothing. The seeds run with every `go test`.
+- **Scanners.** `govulncheck` 1.11.0 finds no known vulnerability, in the source and in the six files of a release. `staticcheck` 0.8.2 and `gitleaks` over the whole history report nothing. `gosec` 2.31.0 gives 21 notes, all of them intended: the certificate of a scanned host is not verified because it is only read, the scan order needs no cryptographic randomness, ports are range-checked before they are converted, the paths are the ones you typed or your own cache folder, and errors from closing a probe connection or from keeping the day's answer do not matter. `zizmor` gives three low notes, all for `uses: ./` in the CI workflow, which runs the action of the commit that was just checked out.
+- **The update.** In a Linux container without a network, a stand-in for GitHub's release pages served a release signed with a test key. A build that called itself v1.0.0 replaced itself with it, through a symbolic link, and kept the file's mode. It changed nothing when the file on the server had been altered, when the list had been altered to fit, when the server's certificate was not trusted, and when the user had no right to write the folder. `-update` has not been run on Windows.
+- **The notice.** A build that called itself v1.0.0 was run on a real terminal against github.com. `-version` and a scan both named the newer release; a second run reused the day's answer with GitHub out of reach; in a pipe, in CI, with `-q` and with `PORTLIGHT_NO_UPDATE_CHECK=1` nothing was asked.
+- **The install commands.** The command for Linux and macOS was run as it is printed here on macOS (zsh and bash), Debian on ARM and on x86-64, and Alpine: it installed the file, and it installed nothing when the download had been changed or was missing. The PowerShell command was run in PowerShell 7 on Linux, whole and line by line, with the same two results; the Windows program itself was not started.
 - **The skill.** Every command in `SKILL.md` was run against the lab, and what the file says about output and exit codes was checked there. It was not tried with an agent.
 - **The same bytes.** The six release files were built twice, on macOS and in the pinned Linux image of Go 1.27.5. All six pairs are identical.
 - **The action.** This repository's CI runs it three times on every push: with the open port allowed, with the port not allowed (the step must fail), and against a baseline. The workflow and the action file score 100 of 100 in [actions-security-audit](https://github.com/sbabicz-labs/actions-security-audit).
@@ -312,6 +370,8 @@ portlight talks to machines it has no reason to trust, and what it prints is rea
 - `-banner` sends a TLS hello and a `HEAD` request to ports that stay silent. Some services log that as an error.
 - The service name is the usual one for the port number. Only `-banner` looks at what is really there.
 - IPv6 ranges work up to 65,536 addresses, a /112.
+- `-update` on Windows moves the running program aside as `portlight.exe.old`; the next update removes it.
+- If the release key is ever lost, older copies cannot update themselves any more and have to be installed again by hand.
 - The Windows files are built and were not run.
 
 ## Versions
@@ -340,15 +400,7 @@ With Go 1.21 or newer, install that commit. Go checks what it downloads against 
 go install github.com/sbabicz-labs/portlight@fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
 ```
 
-Or download a ready-made file and check it before running it. For Linux on x86-64:
-
-```sh
-curl -fsSLO https://github.com/sbabicz-labs/portlight/releases/download/v1.0.2/portlight-linux-amd64
-echo "1ff2e3ad46a9e9e5f34c96a5f0fab766894f20dbd5e71c9ab3e587487ec1db59  portlight-linux-amd64" | shasum -a 256 -c -   # stops here if the file is not the one from v1.0.2
-chmod +x portlight-linux-amd64 && ./portlight-linux-amd64 -version
-```
-
-The SHA-256 of every file of v1.0.2:
+The commands under [Install](#install) download a ready-made file and check it against its SHA-256 before it is installed. The SHA-256 of every file of v1.0.2:
 
 ```
 09fcb4a214f8ad926f287838318a9ac4ea22a1afd2245a6c67a0bf88f96d9951  portlight-darwin-amd64

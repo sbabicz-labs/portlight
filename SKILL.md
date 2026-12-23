@@ -23,7 +23,9 @@ portlight is a TCP port scanner in one file, without dependencies. It never asks
    ```
 
    Then call it by its full path, `FOLDER_OF_THIS_FILE/portlight`.
-3. Otherwise ask the user to install it. The README at https://github.com/sbabicz-labs/portlight lists every version with its commit hash and checksums. Do not download and run a program on your own.
+3. Otherwise ask the user to install it, or ask whether you may. The README at https://github.com/sbabicz-labs/portlight starts with an install command that compares the download with the SHA-256 printed there, and installs nothing if they differ. Use that command as it is printed. Do not download and run a program in any other way, and not without the user's yes.
+
+`portlight -version` prints the version. `portlight -update` replaces the program with the newest release after checking the release's signature: run it only when the user asks for an update. portlight looks for a newer version by itself only on a terminal, so it will not do that under you.
 
 ## Run it
 

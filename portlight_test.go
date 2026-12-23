@@ -193,10 +193,18 @@ func TestStates(t *testing.T) {
 	if code != 0 || states[open] != "open" || states[closed] != "closed" || len(results) != 2 {
 		t.Errorf("exit %d, states %v\n%s", code, states, out)
 	}
-	// 192.0.2.0/24 is reserved for documentation: nothing answers there, or there is no route at all.
+	// No answer within the timeout. The test makes that happen itself: what comes back from an
+	// address that nobody uses depends on the network, and some networks refuse the connection.
+	var asked atomic.Int64
+	real := connect
+	connect = func(context.Context, time.Duration, string) (net.Conn, error) {
+		asked.Add(1)
+		return nil, &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
+	}
 	_, out, results = scan(t, "-json", "-all", "-timeout", "300ms", "-retries", "1", "-p", "9", "192.0.2.1")
-	if len(results) != 1 || results[0].State != "filtered" {
-		t.Errorf("no answer must be filtered:\n%s", out)
+	connect = real
+	if len(results) != 1 || results[0].State != "filtered" || asked.Load() != 2 {
+		t.Errorf("no answer must be filtered, after asking twice with -retries 1 (asked %d times):\n%s", asked.Load(), out)
 	}
 	// Without -all the JSON holds open ports only, and the table says so in words.
 	if _, out, results = scan(t, "-json", "-p", strconv.Itoa(closed), "127.0.0.1"); len(results) != 0 {

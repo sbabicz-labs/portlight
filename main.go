@@ -25,7 +25,9 @@ import (
 	"unicode"
 )
 
-const usage = `portlight scans the hosts and networks you run for open TCP ports.
+const usage = `portlight %s
+
+portlight scans the hosts and networks you run for open TCP ports.
 
 Usage: portlight [options] target...
 
@@ -58,7 +60,12 @@ What to expect
   -baseline FILE   the -o file of an earlier run: what was open then may be open now
                    With either option, any other open port is unexpected.
 
-  -version         print the version
+  -version         print the version, and on a terminal whether a newer one is out
+  -update          replace this program with the newest release, once its signature is checked
+
+After a scan on a terminal, portlight says when a newer version is out. For that it asks
+github.com once a day at most, and never in CI, in a pipe or with -q.
+PORTLIGHT_NO_UPDATE_CHECK=1 switches it off.
 
 Exit code: 0 the scan ran, 1 an unexpected port is open, 2 the scan could not run.
 `
@@ -94,7 +101,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		ports, input, exclude, allow, baseline, out, summary string
 		rate, conc, retries                                  int
 		timeout                                              time.Duration
-		banner, json, all, quiet, version                    bool
+		banner, json, all, quiet, version, update            bool
 	}
 	fs := flag.NewFlagSet("portlight", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // errors and help are printed below, once
@@ -114,13 +121,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.allow, "allow", "", "")
 	fs.StringVar(&o.baseline, "baseline", "", "")
 	fs.BoolVar(&o.version, "version", false, "")
+	fs.BoolVar(&o.update, "update", false, "")
 
 	// Options may come before, between and after the targets.
 	var specs []string
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprintf(stdout, usage, len(services))
+				fmt.Fprintf(stdout, usage, buildVersion(), len(services))
 				return 0
 			}
 			return fail("%v. Run portlight -h for the options.", err)
@@ -133,6 +141,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if o.version {
 		fmt.Fprintln(stdout, "portlight", buildVersion())
+		if mayAsk(isTerminal(stderr)) {
+			notice(stderr, newer())
+		}
+		return 0
+	}
+	if o.update {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		if err := selfUpdate(ctx, stdout); err != nil {
+			return fail("-update: %v.", err)
+		}
 		return 0
 	}
 	if o.input != "" {
@@ -155,7 +174,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(specs) == 0 {
-		fmt.Fprintf(stderr, usage, len(services))
+		fmt.Fprintf(stderr, usage, buildVersion(), len(services))
 		return 2
 	}
 	if o.rate < 1 || o.conc < 1 || o.timeout <= 0 || o.retries < 0 {
@@ -194,6 +213,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	)
 	total := uint64(len(targets)) * uint64(len(ports))
 	live := !o.quiet && isTerminal(stderr)
+	hint := make(chan string, 1) // a newer version, if there is one: looked up while the scan runs
+	if mayAsk(live) {
+		go func() { hint <- newer() }()
+	} else {
+		hint <- ""
+	}
 	emit := func(r Result) {
 		done.Add(1)
 		mu.Lock()
@@ -295,6 +320,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+	notice(stderr, <-hint)
 	switch {
 	case interrupted:
 		return 130
@@ -350,7 +376,8 @@ func isTerminal(w io.Writer) bool {
 		return false
 	}
 	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	null, _ := os.Stat(os.DevNull) // a character device as well, with nobody reading
+	return err == nil && info.Mode()&os.ModeCharDevice != 0 && !os.SameFile(info, null)
 }
 
 func writeJSON(w io.Writer, results []Result) {
