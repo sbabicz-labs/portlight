@@ -11,20 +11,20 @@ The recording shows two real runs of v1.0.1 against the author's own site: the o
 ## Install
 
 <!-- install: the release tooling writes this block for the newest version -->
-**Linux and macOS**, Intel or ARM. Paste this into a terminal. It downloads the file for your machine from the v1.0.2 release, compares it with the SHA-256 written here, and installs it only if the two are the same:
+**Linux and macOS**, Intel or ARM. Paste this into a terminal. It downloads the file for your machine from the v1.1.0 release, compares it with the SHA-256 written here, and installs it only if the two are the same:
 
 ```sh
 f=portlight-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSLO https://github.com/sbabicz-labs/portlight/releases/download/v1.0.2/$f
+curl -fsSLO https://github.com/sbabicz-labs/portlight/releases/download/v1.1.0/$f
 sum=$( (sha256sum $f 2>/dev/null || shasum -a 256 $f) | cut -d' ' -f1)
 if grep -qxF "$sum  $f" <<'SUMS'
-09fcb4a214f8ad926f287838318a9ac4ea22a1afd2245a6c67a0bf88f96d9951  portlight-darwin-amd64
-9c6c105dc625818cb6903471da7dfb07a0dd214bcf108013cc6382186f22e5ab  portlight-darwin-arm64
-1ff2e3ad46a9e9e5f34c96a5f0fab766894f20dbd5e71c9ab3e587487ec1db59  portlight-linux-amd64
-ca57ace03fcb96babdf012de8bcb81af935c1a05c08933ed5db6738f1ba5c3c6  portlight-linux-arm64
+e0e7e1b1b541117aea0b7e0100a0848f75fe4f0fc68b76641748d997a47b8e02  portlight-darwin-amd64
+00e6676dea9c3bea70e96c58e1589c6b82d7c136cf85a30ec7c50cbc5b1b370e  portlight-darwin-arm64
+115dfd6a2924f270639b2c751ecb359357d2367bfe1865987e4ec7e59becdb62  portlight-linux-amd64
+e9c0e9bcd020512067e6db3f84ef959e86d7b63875a6a314043cdb74c558ad1e  portlight-linux-arm64
 SUMS
 then sudo mkdir -p /usr/local/bin && sudo install -m 755 $f /usr/local/bin/portlight && rm $f && portlight -version
-else echo "$f is missing or is not the file that v1.0.2 released. Nothing was installed." >&2
+else echo "$f is missing or is not the file that v1.1.0 released. Nothing was installed." >&2
 fi
 ```
 
@@ -32,8 +32,8 @@ fi
 
 ```powershell
 $f = "portlight-windows-" + $(if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }) + ".exe"
-Invoke-WebRequest https://github.com/sbabicz-labs/portlight/releases/download/v1.0.2/$f -OutFile portlight.exe
-if ((Get-FileHash portlight.exe -Algorithm SHA256).Hash -in "e2372b74438c4d860735b0acddf5fc4393e3f7391f32de407ca3b4398eaa123e", "bfffa57dfdf1a07c5e8c9aeefd21d14704ee2fadf8f75706f780a994b7d49ee2") { .\portlight.exe -version } else { Remove-Item portlight.exe -ErrorAction Ignore; throw "The download is missing or is not the file that v1.0.2 released. Nothing was kept." }
+Invoke-WebRequest https://github.com/sbabicz-labs/portlight/releases/download/v1.1.0/$f -OutFile portlight.exe
+if ((Get-FileHash portlight.exe -Algorithm SHA256).Hash -in "5598d5107352d4a80f43d26175f20ca767f86a23620db40bd23014343c898220", "60ba483b452a79c9f80beb91d849a7c63fbd6bc13773248a24cfc61627af8dff") { .\portlight.exe -version } else { Remove-Item portlight.exe -ErrorAction Ignore; throw "The download is missing or is not the file that v1.1.0 released. Nothing was kept." }
 ```
 
 The checksums stand on this page and not next to the download. A file that was changed on the way, or on the release page, does not pass.
@@ -41,14 +41,14 @@ The checksums stand on this page and not next to the download. A file that was c
 **With Go** 1.21 or newer, build that release from its commit. Go checks what it downloads against its public checksum log:
 
 ```sh
-go install github.com/sbabicz-labs/portlight@fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
+go install github.com/sbabicz-labs/portlight@d39fe1a6ee5f4234db82194ebb2c6a9481030574   # v1.1.0
 ```
 
 **From source**, with nothing downloaded but the repository:
 
 ```sh
 git clone https://github.com/sbabicz-labs/portlight && cd portlight
-git checkout --detach fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
+git checkout --detach d39fe1a6ee5f4234db82194ebb2c6a9481030574   # v1.1.0
 go build . && ./portlight -version
 ```
 <!-- /install -->
@@ -206,7 +206,7 @@ jobs:
   ports:
     runs-on: ubuntu-latest
     steps:
-      - uses: sbabicz-labs/portlight@fa6aa56417963dad95007aa1ce31539b7a9692cb  # v1.0.2
+      - uses: sbabicz-labs/portlight@d39fe1a6ee5f4234db82194ebb2c6a9481030574  # v1.1.0
         with:
           targets: |
             www.example.org
@@ -226,7 +226,7 @@ To compare with a baseline, keep the file in your repository and check it out fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: sbabicz-labs/portlight@fa6aa56417963dad95007aa1ce31539b7a9692cb  # v1.0.2
+      - uses: sbabicz-labs/portlight@d39fe1a6ee5f4234db82194ebb2c6a9481030574  # v1.1.0
         with:
           targets: www.example.org
           baseline: ports.json
@@ -261,7 +261,7 @@ The repository is also an agent skill. [SKILL.md](SKILL.md) tells an agent when 
 
 ```sh
 git clone https://github.com/sbabicz-labs/portlight ~/.claude/skills/portlight
-git -C ~/.claude/skills/portlight checkout --detach fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
+git -C ~/.claude/skills/portlight checkout --detach d39fe1a6ee5f4234db82194ebb2c6a9481030574   # v1.1.0
 ```
 
 For one project only, clone it into `.claude/skills/portlight` inside that project instead. Then ask in plain words, or call the skill by name:
@@ -380,6 +380,7 @@ Every version is a release whose tag names one commit. In this repository a tag 
 
 | Version | Date | Commit |
 | --- | --- | --- |
+| v1.1.0 | 2026-12-23 | `d39fe1a6ee5f4234db82194ebb2c6a9481030574` |
 | v1.0.2 | 2026-12-23 | `fa6aa56417963dad95007aa1ce31539b7a9692cb` |
 | v1.0.1 | 2026-12-23 | `5cf45cad4ddaa58e498bb3a7d9207cadf2f6f31d` |
 | v1.0.0 | 2026-12-23 | `98d9b236d66c53f6c0316a72fbcfe253fef34ce4` |
@@ -391,40 +392,42 @@ A version is added to this table in the commit after its release, because a comm
 In GitHub Actions, name the commit. A tag or a branch name can be pointed somewhere else later, a commit hash cannot:
 
 ```yaml
-      - uses: sbabicz-labs/portlight@fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
+      - uses: sbabicz-labs/portlight@d39fe1a6ee5f4234db82194ebb2c6a9481030574   # v1.1.0
 ```
 
 With Go 1.21 or newer, install that commit. Go checks what it downloads against its public checksum log:
 
 ```sh
-go install github.com/sbabicz-labs/portlight@fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
+go install github.com/sbabicz-labs/portlight@d39fe1a6ee5f4234db82194ebb2c6a9481030574   # v1.1.0
 ```
 
-The commands under [Install](#install) download a ready-made file and check it against its SHA-256 before it is installed. The SHA-256 of every file of v1.0.2:
+The commands under [Install](#install) download a ready-made file and check it against its SHA-256 before it is installed. The SHA-256 of every file of v1.1.0:
 
 ```
-09fcb4a214f8ad926f287838318a9ac4ea22a1afd2245a6c67a0bf88f96d9951  portlight-darwin-amd64
-9c6c105dc625818cb6903471da7dfb07a0dd214bcf108013cc6382186f22e5ab  portlight-darwin-arm64
-1ff2e3ad46a9e9e5f34c96a5f0fab766894f20dbd5e71c9ab3e587487ec1db59  portlight-linux-amd64
-ca57ace03fcb96babdf012de8bcb81af935c1a05c08933ed5db6738f1ba5c3c6  portlight-linux-arm64
-36ba14cce2edd687562b3e6bf8ef2a50f68b262373595bd641b90ac73b4442ae  portlight-v1.0.2.cdx.json
-e2372b74438c4d860735b0acddf5fc4393e3f7391f32de407ca3b4398eaa123e  portlight-windows-amd64.exe
-bfffa57dfdf1a07c5e8c9aeefd21d14704ee2fadf8f75706f780a994b7d49ee2  portlight-windows-arm64.exe
+e0e7e1b1b541117aea0b7e0100a0848f75fe4f0fc68b76641748d997a47b8e02  portlight-darwin-amd64
+00e6676dea9c3bea70e96c58e1589c6b82d7c136cf85a30ec7c50cbc5b1b370e  portlight-darwin-arm64
+115dfd6a2924f270639b2c751ecb359357d2367bfe1865987e4ec7e59becdb62  portlight-linux-amd64
+e9c0e9bcd020512067e6db3f84ef959e86d7b63875a6a314043cdb74c558ad1e  portlight-linux-arm64
+b56736bb865cf6b07b93804927bf74be3ea69c7f0a1543eac5760b8c578d53ca  portlight-v1.1.0.cdx.json
+5598d5107352d4a80f43d26175f20ca767f86a23620db40bd23014343c898220  portlight-windows-amd64.exe
+60ba483b452a79c9f80beb91d849a7c63fbd6bc13773248a24cfc61627af8dff  portlight-windows-arm64.exe
 ```
+
+The release has the same list as a file, `SHA256SUMS`, and `SHA256SUMS.sig`: its Ed25519 signature, made with portlight's release key over the line `portlight v1.1.0` followed by the list. `portlight -update` checks that signature before it replaces anything. The public half of the key is in `update.go`.
 
 Each file can also be checked against GitHub's signed record of the release:
 
 ```sh
-gh release download v1.0.2 -R sbabicz-labs/portlight -p portlight-linux-amd64
-gh release verify-asset v1.0.2 portlight-linux-amd64 -R sbabicz-labs/portlight
+gh release download v1.1.0 -R sbabicz-labs/portlight -p portlight-linux-amd64
+gh release verify-asset v1.1.0 portlight-linux-amd64 -R sbabicz-labs/portlight
 ```
 
-The release also carries an SBOM in CycloneDX 1.6 format, `portlight-v1.0.2.cdx.json`. It lists the six programs with their SHA-256, the commit and the build flags, and the one thing that is compiled into them besides portlight's own code: the Go standard library, with its version. Check it like any file of the release, then give it to the vulnerability scanner you use:
+The release also carries an SBOM in CycloneDX 1.6 format, `portlight-v1.1.0.cdx.json`. It lists the six programs with their SHA-256, the commit and the build flags, and the one thing that is compiled into them besides portlight's own code: the Go standard library, with its version. Check it like any file of the release, then give it to the vulnerability scanner you use:
 
 ```sh
-gh release download v1.0.2 -R sbabicz-labs/portlight -p portlight-v1.0.2.cdx.json
-gh release verify-asset v1.0.2 portlight-v1.0.2.cdx.json -R sbabicz-labs/portlight
-grype sbom:portlight-v1.0.2.cdx.json
+gh release download v1.1.0 -R sbabicz-labs/portlight -p portlight-v1.1.0.cdx.json
+gh release verify-asset v1.1.0 portlight-v1.1.0.cdx.json -R sbabicz-labs/portlight
+grype sbom:portlight-v1.1.0.cdx.json
 ```
 
 Or build the files yourself. With Go 1.27.5 this gave the same bytes as the release, on macOS and on Linux:
@@ -432,16 +435,16 @@ Or build the files yourself. With Go 1.27.5 this gave the same bytes as the rele
 ```sh
 git clone https://github.com/sbabicz-labs/portlight
 cd portlight
-git checkout --detach fa6aa56417963dad95007aa1ce31539b7a9692cb   # v1.0.2
+git checkout --detach d39fe1a6ee5f4234db82194ebb2c6a9481030574   # v1.1.0
 go test ./...
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X main.version=v1.0.2" -o portlight-linux-amd64 .
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X main.version=v1.1.0" -o portlight-linux-amd64 .
 ```
 
 ### Check a version
 
 ```sh
-git ls-remote https://github.com/sbabicz-labs/portlight v1.0.2   # prints the commit the tag names: compare it with the table
-gh release verify v1.0.2 -R sbabicz-labs/portlight   # checks GitHub's signed record of that release
+git ls-remote https://github.com/sbabicz-labs/portlight v1.1.0   # prints the commit the tag names: compare it with the table
+gh release verify v1.1.0 -R sbabicz-labs/portlight   # checks GitHub's signed record of that release
 git rev-parse HEAD   # inside a clone: the commit you are on
 ```
 
