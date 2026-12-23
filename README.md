@@ -147,7 +147,7 @@ jobs:
   ports:
     runs-on: ubuntu-latest
     steps:
-      - uses: sbabicz-labs/portlight@0000000000000000000000000000000000000000  # the commit of a version, see Versions
+      - uses: sbabicz-labs/portlight@98d9b236d66c53f6c0316a72fbcfe253fef34ce4  # v1.0.0
         with:
           targets: |
             www.example.org
@@ -167,7 +167,7 @@ To compare with a baseline, keep the file in your repository and check it out fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: sbabicz-labs/portlight@0000000000000000000000000000000000000000  # the commit of a version, see Versions
+      - uses: sbabicz-labs/portlight@98d9b236d66c53f6c0316a72fbcfe253fef34ce4  # v1.0.0
         with:
           targets: www.example.org
           baseline: ports.json
@@ -246,7 +246,7 @@ On a fast and clean network nmap is quicker: it ramps up faster and waits less f
 - **With lost packets.** With 1% of the answers lost, three full scans had every port right. With 5% lost, three full scans found all 11 open ports each time; two of them had every port right, and the third reported 2 of 64,524 closed ports as filtered.
 - **A hostile host.** A test service answers with terminal escape codes, Markdown, HTML, a 300-character line and a second line that tries to give a command to the CI runner. One test checks that none of it reaches the table, the Markdown report or the CI log.
 - **The same bytes.** The six release files were built twice, on macOS and in the pinned Linux image of Go 1.27.5. All six pairs are identical.
-- **The action.** Its script was run locally in three configurations, and the workflow and the action file score 100 of 100 in [actions-security-audit](https://github.com/sbabicz-labs/actions-security-audit).
+- **The action.** This repository's CI runs it three times on every push: with the open port allowed, with the port not allowed (the step must fail), and against a baseline. The workflow and the action file score 100 of 100 in [actions-security-audit](https://github.com/sbabicz-labs/actions-security-audit).
 
 ## Limitations
 
@@ -263,7 +263,71 @@ On a fast and clean network nmap is quicker: it ramps up faster and waits less f
 
 ## Versions
 
-The first version is listed here in the commit after its release.
+Every version is a release whose tag names one commit. In this repository a tag cannot be moved or deleted, and the files of a release cannot be replaced, by anyone, the owner included. Only the text of the release notes can still be edited. So the commit hash is the version: ask for that hash and you get exactly these files, or an error.
+
+| Version | Date | Commit |
+| --- | --- | --- |
+| v1.0.0 | 2026-12-23 | `98d9b236d66c53f6c0316a72fbcfe253fef34ce4` |
+
+A version is added to this table in the commit after its release, because a commit cannot contain its own hash.
+
+### Get exactly one version
+
+In GitHub Actions, name the commit. A tag or a branch name can be pointed somewhere else later, a commit hash cannot:
+
+```yaml
+      - uses: sbabicz-labs/portlight@98d9b236d66c53f6c0316a72fbcfe253fef34ce4   # v1.0.0
+```
+
+With Go 1.21 or newer, install that commit. Go checks what it downloads against its public checksum log:
+
+```sh
+go install github.com/sbabicz-labs/portlight@98d9b236d66c53f6c0316a72fbcfe253fef34ce4   # v1.0.0
+```
+
+Or download a ready-made file and check it before running it. For Linux on x86-64:
+
+```sh
+curl -fsSLO https://github.com/sbabicz-labs/portlight/releases/download/v1.0.0/portlight-linux-amd64
+echo "f0cb0cddd35fd4e11cef30fe6a0e6be138b7c091a31b3785f3745c629666760c  portlight-linux-amd64" | shasum -a 256 -c -   # stops here if the file is not the one from v1.0.0
+chmod +x portlight-linux-amd64 && ./portlight-linux-amd64 -version
+```
+
+The SHA-256 of every file of v1.0.0:
+
+```
+f3cf1ecd2803e817786847de866ed079bc52b54dce05033b3f2ee5a6ed1a3ec2  portlight-darwin-amd64
+26877bc3fac7cd0a5ab306eaeb54fd1dbe95a7280f68b4fb62a1ef97b662890c  portlight-darwin-arm64
+f0cb0cddd35fd4e11cef30fe6a0e6be138b7c091a31b3785f3745c629666760c  portlight-linux-amd64
+cd8e6fc137c3af3a3920202bcd849c0474d2a5c272a82459e3bcdf1996240ef0  portlight-linux-arm64
+4d74914b5006ccf511eed8f805eb390fc22e9bc5c7a093b644d83e87353a59c8  portlight-windows-amd64.exe
+d39d7e358935f36f03c2ee1d4b518fa76073415d35258188e9dccab79e7dc8d7  portlight-windows-arm64.exe
+```
+
+Each file can also be checked against GitHub's signed record of the release:
+
+```sh
+gh release download v1.0.0 -R sbabicz-labs/portlight -p portlight-linux-amd64
+gh release verify-asset v1.0.0 portlight-linux-amd64 -R sbabicz-labs/portlight
+```
+
+Or build the files yourself. With Go 1.27.5 this gave the same bytes as the release, on macOS and on Linux:
+
+```sh
+git clone https://github.com/sbabicz-labs/portlight
+cd portlight
+git checkout --detach 98d9b236d66c53f6c0316a72fbcfe253fef34ce4   # v1.0.0
+go test ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X main.version=v1.0.0" -o portlight-linux-amd64 .
+```
+
+### Check a version
+
+```sh
+git ls-remote https://github.com/sbabicz-labs/portlight v1.0.0   # prints the commit the tag names: compare it with the table
+gh release verify v1.0.0 -R sbabicz-labs/portlight   # checks GitHub's signed record of that release
+git rev-parse HEAD   # inside a clone: the commit you are on
+```
 
 ## Contributing
 
